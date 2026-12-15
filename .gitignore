@@ -221,3 +221,26 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+# =====================================
+# StroyMarket project
+# =====================================
+
+# Local SQLite database
+*.db
+*.sqlite
+*.sqlite3
+
+# Database backups
+backups/
+
+# Generated artifacts
+artifacts/
+
+# Environment variables
+.env.*
+
+# Application logs
+*.log
+
+# IDE settings
+.vscode/
