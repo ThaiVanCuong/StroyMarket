@@ -1,0 +1,52 @@
+
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1.0">
+
+    <title>Каталог — StroyMarket</title>
+
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='style.css') }}">
+</head>
+
+<body>
+    <header class="header">
+        <div class="container">
+            <div class="brand">StroyMarket</div>
+        </div>
+    </header>
+
+    <main class="container">
+        <h1>Каталог строительных материалов</h1>
+
+        <p class="product-count">
+            Товаров в каталоге: {{ products | length }}
+        </p>
+
+        <section class="catalog">
+            {% for product in products %}
+
+            <article class="product-card">
+                <h2>{{ product.name }}</h2>
+
+                <p class="description">
+                    {{ product.description }}
+                </p>
+
+                <div class="price">
+                    {{ product.price_rubles }} ₽
+                </div>
+            </article>
+
+            {% else %}
+
+            <p>В каталоге пока нет товаров.</p>
+
+            {% endfor %}
+        </section>
+    </main>
+</body>
+</html>
