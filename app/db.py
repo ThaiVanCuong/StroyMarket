@@ -112,3 +112,14 @@ def initialize_database(
         except Exception:
             conn.rollback()
             raise
+def get_products(database_path):
+    with closing(sqlite3.connect(database_path)) as conn:
+        conn.row_factory = sqlite3.Row
+
+        products = conn.execute("""
+            SELECT id, name, description, price_kopecks
+            FROM products
+            ORDER BY id
+        """).fetchall()
+
+        return [dict(product) for product in products]
