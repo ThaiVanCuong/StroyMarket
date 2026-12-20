@@ -1,34 +1,22 @@
+import re
 import sqlite3
 
 from contextlib import closing
-from app import create_app
-from app.db import initialize_database
 
 
-def test_application_start():
-    app = create_app({"TESTING": True})
-    client = app.test_client()
-
-    response = client.get("/health")
+def test_application_start(catalog_client):
+    response = catalog_client.get("/health")
 
     assert response.status_code == 200
+
     assert response.get_json() == {
         "application": "StroyMarket",
         "status": "ok"
     }
 
 
-def test_catalog(tmp_path):
-    db_path = tmp_path / "test.sqlite3"
-    initialize_database(db_path)
-
-    app = create_app({
-        "TESTING": True,
-        "DATABASE_PATH": str(db_path)
-    })
-
-    client = app.test_client()
-    response = client.get("/")
+def test_tc01_open_catalog(catalog_client):
+    response = catalog_client.get("/")
 
     assert response.status_code == 200
 
@@ -36,24 +24,54 @@ def test_catalog(tmp_path):
 
     assert html.count('class="product-card"') == 4
 
-    expected_products = [
-        ("Цемент М500", "Мешок 50 кг", "550,00 ₽"),
-        ("Кирпич", "Красный кирпич", "25,00 ₽"),
-        ("Песок", "Строительный песок", "1 200,00 ₽"),
-        ("Арматура", "Диаметр 12 мм", "180,00 ₽")
+
+def test_tc02_product_data_and_prices(
+    catalog_client, catalog_db
+):
+    with closing(sqlite3.connect(catalog_db)) as conn:
+        products = conn.execute("""
+            SELECT name, description, price_kopecks
+            FROM products
+            ORDER BY id
+        """).fetchall()
+
+    assert len(products) == 4
+
+    response = catalog_client.get("/")
+
+    assert response.status_code == 200
+
+    html = response.get_data(as_text=True)
+
+    cards = re.findall(
+        r'<article class="product-card">(.*?)</article>',
+        html,
+        re.DOTALL
+    )
+
+    assert len(cards) == len(products)
+
+    expected_prices = [
+        "550,00 ₽",
+        "25,00 ₽",
+        "1 200,00 ₽",
+        "180,00 ₽"
     ]
 
-    for name, description, price in expected_products:
-        assert name in html
-        assert description in html
-        assert price in html
+    for card, product, expected_price in zip(
+        cards, products, expected_prices
+    ):
+        name, description, price_kopecks = product
+
+        assert name in card
+        assert description in card
+        assert expected_price in card
 
 
-def test_catalog_reads_database(tmp_path):
-    db_path = tmp_path / "test.sqlite3"
-    initialize_database(db_path)
-
-    with closing(sqlite3.connect(db_path)) as conn:
+def test_catalog_reads_database(
+    catalog_client, catalog_db
+):
+    with closing(sqlite3.connect(catalog_db)) as conn:
         conn.execute("""
             UPDATE products
             SET name = ?,
@@ -68,13 +86,7 @@ def test_catalog_reads_database(tmp_path):
 
         conn.commit()
 
-    app = create_app({
-        "TESTING": True,
-        "DATABASE_PATH": str(db_path)
-    })
-
-    client = app.test_client()
-    response = client.get("/")
+    response = catalog_client.get("/")
 
     assert response.status_code == 200
 
