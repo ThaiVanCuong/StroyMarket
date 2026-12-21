@@ -26,9 +26,10 @@ def test_initial_migration(tmp_path):
 
         versions = conn.execute("""
             SELECT version FROM schema_migrations
+            ORDER BY version
         """).fetchall()
 
-        assert versions == [("V001",)]
+        assert versions == [("V001",), ("V002",)]
 
 
 def test_repeated_migration(tmp_path):
@@ -47,7 +48,7 @@ def test_repeated_migration(tmp_path):
         ).fetchone()[0]
 
     assert count == 4
-    assert history_count == 1
+    assert history_count == 2
 
 
 def test_price_integer(tmp_path):
@@ -106,3 +107,48 @@ def test_migration_rollback(tmp_path):
         """).fetchall()
 
     assert tables == []
+
+
+def test_v002_preserves_existing_data(tmp_path):
+    db_path = tmp_path / "test.sqlite3"
+
+    assert initialize_database(db_path, MIGRATION_FILE) is True
+
+    query = """
+        SELECT id, name, description, price_kopecks
+        FROM products
+        ORDER BY id
+    """
+
+    with closing(sqlite3.connect(db_path)) as conn:
+        before = conn.execute(query).fetchall()
+
+    assert initialize_database(db_path) is True
+
+    with closing(sqlite3.connect(db_path)) as conn:
+        after = conn.execute(query).fetchall()
+
+        units = conn.execute("""
+            SELECT id, unit
+            FROM products
+            ORDER BY id
+        """).fetchall()
+
+        versions = conn.execute("""
+            SELECT version
+            FROM schema_migrations
+            ORDER BY version
+        """).fetchall()
+
+    assert before == after
+
+    assert units == [
+        (1, "мешок"),
+        (2, "шт."),
+        (3, "м³"),
+        (4, "м"),
+    ]
+
+    assert versions == [("V001",), ("V002",)]
+
+    assert initialize_database(db_path) is False

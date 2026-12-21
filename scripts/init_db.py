@@ -1,14 +1,15 @@
 from app.config import Config
-from app.db import initialize_database
+from app.db import apply_migrations
 
 
 def main():
-    applied = initialize_database(Config.DATABASE_PATH)
+    applied = apply_migrations(Config.DATABASE_PATH)
 
     if applied:
-        print("V001 migration applied successfully.")
+        for version in applied:
+            print(f"{version} migration applied successfully.")
     else:
-        print("V001 already applied. No changes made.")
+        print("Database is up to date. No changes made.")
 
     print(f"Database: {Config.DATABASE_PATH}")
 
