@@ -68,6 +68,7 @@ def test_tc02_product_data_and_prices(
         assert expected_price in card
 
 
+
 def test_catalog_reads_database(
     catalog_client, catalog_db
 ):
@@ -76,12 +77,14 @@ def test_catalog_reads_database(
             UPDATE products
             SET name = ?,
                 description = ?,
-                price_kopecks = ?
+                price_kopecks = ?,
+                unit = ?
             WHERE id = 1
         """, (
             "Тестовый товар",
             "Изменённое описание",
-            12345
+            12345,
+            "кг"
         ))
 
         conn.commit()
@@ -95,4 +98,31 @@ def test_catalog_reads_database(
     assert "Тестовый товар" in html
     assert "Изменённое описание" in html
     assert "123,45 ₽" in html
+    assert '<span class="unit">/ кг</span>' in html
     assert "Цемент М500" not in html
+
+def test_catalog_displays_product_units(catalog_client):
+    response = catalog_client.get("/")
+
+    assert response.status_code == 200
+
+    html = response.get_data(as_text=True)
+
+    cards = re.findall(
+        r'<article class="product-card">(.*?)</article>',
+        html,
+        re.DOTALL
+    )
+
+    expected = [
+        ("Цемент М500", "мешок"),
+        ("Кирпич", "шт."),
+        ("Песок", "м³"),
+        ("Арматура", "м"),
+    ]
+
+    assert len(cards) == len(expected)
+
+    for card, (name, unit) in zip(cards, expected):
+        assert name in card
+        assert f'<span class="unit">/ {unit}</span>' in card

@@ -216,7 +216,7 @@ def get_products(database_path):
         conn.row_factory = sqlite3.Row
 
         products = conn.execute("""
-            SELECT id, name, description, price_kopecks
+            SELECT id, name, description, price_kopecks, unit
             FROM products
             ORDER BY id
         """).fetchall()
