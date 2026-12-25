@@ -1,4 +1,4 @@
-from flask import Flask, render_template, current_app
+from flask import Flask, render_template, current_app, request
 
 from .config import Config
 from .db import get_products
@@ -21,8 +21,11 @@ def create_app(test_config=None):
 
     @app.get("/")
     def index():
+        query = request.args.get("q", "").strip()
+
         products = get_products(
-            current_app.config["DATABASE_PATH"]
+            current_app.config["DATABASE_PATH"],
+            query=query
         )
 
         for product in products:
@@ -32,7 +35,8 @@ def create_app(test_config=None):
 
         return render_template(
             "catalog.html",
-            products=products
+            products=products,
+            query=query
         )
 
     @app.get("/health")
