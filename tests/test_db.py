@@ -2,7 +2,12 @@ import sqlite3
 import pytest
 
 from contextlib import closing
-from app.db import initialize_database, MIGRATION_FILE
+from app.db import (
+    initialize_database,
+    apply_migrations,
+    MIGRATION_FILE,
+    MIGRATION_FILES,
+)
 
 
 def test_initial_migration(tmp_path):
@@ -152,3 +157,143 @@ def test_v002_preserves_existing_data(tmp_path):
     assert versions == [("V001",), ("V002",)]
 
     assert initialize_database(db_path) is False
+
+def migration_snapshot(db_path):
+    with closing(sqlite3.connect(db_path)) as conn:
+        schema = conn.execute(
+            "PRAGMA table_info(products)"
+        ).fetchall()
+
+        products = conn.execute("""
+            SELECT * FROM products ORDER BY id
+        """).fetchall()
+
+        history = conn.execute("""
+            SELECT version, filename, checksum, applied_at
+            FROM schema_migrations
+            ORDER BY version
+        """).fetchall()
+
+    return schema, products, history
+
+
+def test_v002_fresh_install_equals_upgrade(tmp_path):
+    fresh_db = tmp_path / "fresh.sqlite3"
+    upgraded_db = tmp_path / "upgraded.sqlite3"
+
+    initialize_database(fresh_db)
+
+    initialize_database(upgraded_db, MIGRATION_FILE)
+    initialize_database(upgraded_db)
+
+    fresh_schema, fresh_data, fresh_history = (
+        migration_snapshot(fresh_db)
+    )
+
+    upgraded_schema, upgraded_data, upgraded_history = (
+        migration_snapshot(upgraded_db)
+    )
+
+    assert fresh_schema == upgraded_schema
+    assert fresh_data == upgraded_data
+
+    assert [row[:3] for row in fresh_history] == [
+        row[:3] for row in upgraded_history
+    ]
+
+
+def test_v002_checksum_mismatch(tmp_path):
+    db_path = tmp_path / "test.sqlite3"
+
+    initialize_database(db_path)
+
+    before = migration_snapshot(db_path)
+
+    modified = tmp_path / MIGRATION_FILES[1].name
+
+    modified.write_bytes(
+        MIGRATION_FILES[1].read_bytes() + b"\n"
+    )
+
+    with pytest.raises(RuntimeError, match="checksum"):
+        apply_migrations(
+            db_path,
+            (MIGRATION_FILE, modified)
+        )
+
+    assert migration_snapshot(db_path) == before
+
+
+def test_v002_rollback_on_error(tmp_path):
+    db_path = tmp_path / "test.sqlite3"
+
+    initialize_database(db_path, MIGRATION_FILE)
+
+    before = migration_snapshot(db_path)
+
+    broken = tmp_path / MIGRATION_FILES[1].name
+
+    broken.write_bytes(
+        MIGRATION_FILES[1].read_bytes()
+        + b"\nSELECT invalid_column;\n"
+    )
+
+    with pytest.raises(sqlite3.OperationalError):
+        apply_migrations(
+            db_path,
+            (MIGRATION_FILE, broken)
+        )
+
+    assert migration_snapshot(db_path) == before
+
+
+def test_v002_rejects_unknown_products(tmp_path):
+    db_path = tmp_path / "test.sqlite3"
+
+    initialize_database(db_path, MIGRATION_FILE)
+
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.execute("""
+            INSERT INTO products
+                (name, description, price_kopecks)
+            VALUES (?, ?, ?)
+        """, (
+            "Unknown product",
+            "Migration test",
+            10000,
+        ))
+
+        conn.commit()
+
+    before = migration_snapshot(db_path)
+
+    with pytest.raises(RuntimeError, match="Unknown product"):
+        initialize_database(db_path)
+
+    assert migration_snapshot(db_path) == before
+
+
+def test_restore_v001_backup(tmp_path):
+    db_path = tmp_path / "working.sqlite3"
+    backup_path = tmp_path / "backup.sqlite3"
+    restored_path = tmp_path / "restored.sqlite3"
+
+    initialize_database(db_path, MIGRATION_FILE)
+
+    before = migration_snapshot(db_path)
+
+    with closing(sqlite3.connect(db_path)) as source:
+        with closing(sqlite3.connect(backup_path)) as backup:
+            source.backup(backup)
+
+    initialize_database(db_path)
+
+    with closing(sqlite3.connect(backup_path)) as backup:
+        with closing(sqlite3.connect(restored_path)) as restored:
+            backup.backup(restored)
+
+            assert restored.execute(
+                "PRAGMA integrity_check"
+            ).fetchone()[0] == "ok"
+
+    assert migration_snapshot(restored_path) == before
