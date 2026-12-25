@@ -126,3 +126,34 @@ def test_catalog_displays_product_units(catalog_client):
     for card, (name, unit) in zip(cards, expected):
         assert name in card
         assert f'<span class="unit">/ {unit}</span>' in card
+def test_tc02_price_preserves_kopeck(
+    catalog_client, catalog_db
+):
+    with closing(sqlite3.connect(catalog_db)) as conn:
+        conn.execute("""
+            UPDATE products
+            SET price_kopecks = ?
+            WHERE id = 2
+        """, (2501,))
+
+        conn.commit()
+
+    response = catalog_client.get("/")
+
+    assert response.status_code == 200
+
+    html = response.get_data(as_text=True)
+
+    cards = re.findall(
+        r'<article class="product-card">(.*?)</article>',
+        html,
+        re.DOTALL
+    )
+
+    brick_card = next(
+        card for card in cards
+        if "<h2>Кирпич</h2>" in card
+    )
+
+    assert "25,01 ₽" in brick_card
+    assert "25,00 ₽" not in brick_card
