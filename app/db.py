@@ -211,7 +211,7 @@ def initialize_database(database_path, migration_path=None):
     return bool(apply_migrations(database_path))
 
 
-def get_products(database_path):
+def get_products(database_path, query=""):
     with closing(sqlite3.connect(database_path)) as conn:
         conn.row_factory = sqlite3.Row
 
@@ -221,4 +221,15 @@ def get_products(database_path):
             ORDER BY id
         """).fetchall()
 
-        return [dict(product) for product in products]
+    products = [dict(product) for product in products]
+
+    normalized_query = query.strip().casefold()
+
+    if not normalized_query:
+        return products
+
+    return [
+        product
+        for product in products
+        if normalized_query in product["name"].casefold()
+    ]
