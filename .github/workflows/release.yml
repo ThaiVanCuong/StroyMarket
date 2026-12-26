@@ -1,0 +1,170 @@
+name: Release build
+
+on:
+  pull_request:
+    branches:
+      - develop
+      - main
+  push:
+    tags:
+      - 'v1.0.0'
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Build release artifact
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Run Pytest
+        run: python -m pytest -v --junitxml=reports/junit.xml
+
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-pytest-results
+          path: reports/junit.xml
+          if-no-files-found: error
+
+      - name: Determine release version
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          SHA=$(git rev-parse HEAD)
+
+          if [ "$GITHUB_REF" = "refs/tags/v1.0.0" ]; then
+            git merge-base --is-ancestor "$SHA" origin/main
+            VERSION="1.0.0"
+          else
+            VERSION="1.0.0-rc-${SHA:0:7}"
+          fi
+
+          echo "STROY_VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "RELEASE_SHA=$SHA" >> "$GITHUB_ENV"
+          echo "IMAGE=stroy-market:$VERSION" >> "$GITHUB_ENV"
+
+      - name: Build Docker image
+        run: |
+          docker build \
+            --label "org.opencontainers.image.version=$STROY_VERSION" \
+            --label "org.opencontainers.image.revision=$RELEASE_SHA" \
+            -t "$IMAGE" .
+
+          docker image ls stroy-market
+
+      - name: Start Docker container
+        run: |
+          docker compose -p stroy-release-check up \
+            -d --no-build --wait --wait-timeout 90
+
+          docker compose -p stroy-release-check ps
+          docker compose -p stroy-release-check logs web
+
+      - name: Verify application
+        run: |
+          python - <<'PY'
+          import json
+          import urllib.request
+          import urllib.parse
+
+          base = "http://127.0.0.1:8080"
+
+          with urllib.request.urlopen(base + "/health", timeout=10) as r:
+              health = json.load(r)
+              assert health["status"] == "ok"
+
+          with urllib.request.urlopen(base + "/", timeout=10) as r:
+              html = r.read().decode("utf-8")
+              assert html.count('class="product-card"') == 4
+
+          query = urllib.parse.urlencode({"q": "ЦЕМ"})
+
+          with urllib.request.urlopen(base + "/?" + query, timeout=10) as r:
+              html = r.read().decode("utf-8")
+              assert html.count('class="product-card"') == 1
+              assert "Цемент" in html
+
+          print("Docker application checks: PASSED")
+          PY
+
+      - name: Verify SQLite database
+        run: |
+          docker compose -p stroy-release-check exec -T web \
+            python -c "
+          import sqlite3
+          c = sqlite3.connect('/data/stroy.sqlite3')
+          assert c.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
+          assert c.execute('SELECT version FROM schema_migrations ORDER BY version').fetchall() == [('V001',), ('V002',)]
+          assert c.execute('SELECT COUNT(*) FROM products').fetchone()[0] == 4
+          c.close()
+          print('Database checks: PASSED')
+          "
+
+      - name: Stop test container
+        if: always()
+        run: |
+          docker compose -p stroy-release-check down
+
+      - name: Create release package
+        run: |
+          set -euo pipefail
+
+          mkdir -p package
+
+          docker image save \
+            -o "package/stroy-market-$STROY_VERSION.tar" \
+            "$IMAGE"
+
+          sed "s|image: stroy-market:.*|image: stroy-market:$STROY_VERSION|" \
+            compose.yaml > package/compose.yaml
+
+          {
+            echo "Application: StroyMarket"
+            echo "Version: $STROY_VERSION"
+            echo "Git ref: $GITHUB_REF"
+            echo "Git commit: $RELEASE_SHA"
+            echo "Docker image: $IMAGE"
+            echo "Image ID: $(docker image inspect "$IMAGE" --format '{{.Id}}')"
+            echo "Platform: $(docker image inspect "$IMAGE" --format '{{.Os}}/{{.Architecture}}')"
+            echo "Database version: V002"
+            echo "Workflow run: $GITHUB_RUN_ID"
+            echo "Run attempt: $GITHUB_RUN_ATTEMPT"
+          } > package/build-info.txt
+
+          cd package
+
+          sha256sum \
+            "stroy-market-$STROY_VERSION.tar" \
+            compose.yaml > SHA256SUMS.txt
+
+          sha256sum -c SHA256SUMS.txt
+
+          ls -lh
+
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: stroy-market-${{ env.STROY_VERSION }}
+          path: package/
+          if-no-files-found: error
+          compression-level: 0
